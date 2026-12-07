@@ -20,6 +20,7 @@ import { ensureProceduralTextures } from './proceduralTextures.js';
 import { WeaponSystem } from './weaponSystem.js';
 import { BossController } from './bossController.js';
 import { registerCustomWalkFrames, getAnimProfile } from './spriteAnimator.js';
+import { FX_CATALOG, getFxFrameKey, generateProceduralVfxTextures } from './proceduralVfx.js';
 
 export { UPGRADE_CATALOG, WEAPON_EVOLUTIONS };
 
@@ -107,6 +108,7 @@ export class GameScene extends Phaser.Scene {
     this.customWalkFrameCounts = new Map();
     if (this.hdMode) {
       generateHdTextures(this.textures);
+      generateProceduralVfxTextures(this.textures);
       this._generateAtmosphereTextures();
     }
     ensureProceduralTextures(this.textures, this.make);
@@ -163,6 +165,15 @@ export class GameScene extends Phaser.Scene {
       : null;
     if (this.heroGlow && globalThis.Phaser?.BlendModes?.ADD !== undefined) {
       this.heroGlow.setBlendMode?.(Phaser.BlendModes.ADD);
+    }
+    this.heroAuraFx = this.textures.exists('fx_rune_aura_f0')
+      ? this.add.image(0, 0, 'fx_rune_aura_f0')
+          .setDepth(DEPTH_LAYERS.AURA + 1)
+          .setAlpha(0.75)
+          .setVisible(false)
+      : null;
+    if (this.heroAuraFx && globalThis.Phaser?.BlendModes?.ADD !== undefined) {
+      this.heroAuraFx.setBlendMode?.(Phaser.BlendModes.ADD);
     }
     this.bossGlow = null;
 
@@ -252,6 +263,7 @@ export class GameScene extends Phaser.Scene {
     this.activeGroundMarks = [];
     this.activeSparks = [];
     this._initSparkPool();
+    this._initFxPool();
     this._initWeatherMotes();
 
     this.dmgTextPool = [];
@@ -334,6 +346,7 @@ export class GameScene extends Phaser.Scene {
     for (const pk of this.pickupItems) {
       pk.active = false;
       pk.setVisible(false);
+      if (pk.fxBeacon) pk.fxBeacon.setVisible(false);
     }
 
     for (const b of this.bladeSprites) {
@@ -351,6 +364,15 @@ export class GameScene extends Phaser.Scene {
     for (const s of this.sparkPool) {
       s.active = false;
     }
+    if (this.fxPool) {
+      for (const fx of this.fxPool) {
+        fx.inUse = false;
+        fx.sprite.setVisible(false);
+      }
+    }
+    if (this.heroAuraFx) this.heroAuraFx.setVisible(false);
+    this._lastSlashFxSec = -1;
+    this._lastPickupSparkSec = -1;
 
     this.activeTelegraphs.length = 0;
     this.activeLightnings.length = 0;
@@ -574,6 +596,7 @@ export class GameScene extends Phaser.Scene {
         this.activeAuraPulses.push({ x: this.hero.x, y: this.hero.y, maxR: 175, life: 0, dur: 0.5, color: 0xfef08a });
         this._spawnGroundMark('rune', this.hero.x, this.hero.y + 12, 62, evoCol);
         this._emitSparks(this.hero.x, this.hero.y, 24, evoCol, 200);
+        this.playFx('fx_holy_burst', this.hero.x, this.hero.y, { radius: 135, tint: evoCol, priority: true });
         if (evo.weaponId === 'blades') {
           this._rebuildValkyrieBlades();
         }
@@ -799,6 +822,7 @@ export class GameScene extends Phaser.Scene {
     this._updateTelegraphs(dt);
     this._updateGroundMarks(dt);
     this._updateVfx(dt);
+    this._updateProceduralFx(dt);
     this._updateDamageTexts(dt);
     this._updateWeather(dt);
     this._updateAtmosphericGlows();
@@ -1557,6 +1581,15 @@ export class GameScene extends Phaser.Scene {
 
     if (isCrit && !blockedFrontal) {
       this._shake(65, 0.0028);
+      if ((this.elapsedSec - (this._lastSlashFxSec || -1)) >= 0.055) {
+        this._lastSlashFxSec = this.elapsedSec;
+        this.playFx('fx_impact_slash', enemy.x, enemy.y - 6, {
+          scale: enemy.isBoss ? 0.96 : 0.72,
+          rotation: (Math.random() - 0.5) * 1.4,
+          tint: sparkColor,
+          minor: !enemy.isBoss && !enemy.isMiniBoss
+        });
+      }
     }
 
     if (enemy.isBoss) {
@@ -1586,6 +1619,13 @@ export class GameScene extends Phaser.Scene {
     const burstColor = enemy.archetype === 'fast' ? 0x818cf8 : enemy.archetype === 'tank' ? 0xf87171 : enemy.archetype === 'elite' ? 0xfbbf24 : enemy.archetype === 'bomber' ? 0xf97316 : 0x38bdf8;
 
     this._emitSparks(ex, ey, wasBoss ? 28 : wasMiniBoss ? 18 : 8, burstColor, wasBoss ? 210 : 120);
+    if (wasBoss || wasMiniBoss) {
+      this.playFx('fx_explosion_hd', ex, ey, {
+        radius: wasBoss ? 185 : 110,
+        tint: burstColor,
+        priority: true
+      });
+    }
     this.kills += 1;
     if (wasBomber) {
       enemy.bomberTriggered = true;
@@ -1719,6 +1759,7 @@ export class GameScene extends Phaser.Scene {
     this.hero.clearTint();
     this._emitSparks(this.hero.x, this.hero.y, 26, 0xfbbf24, 220);
     this.activeExplosions.push({ x: this.hero.x, y: this.hero.y, maxR: 210, life: 0, dur: 0.48, color: 0xfbbf24 });
+    this.playFx('fx_holy_burst', this.hero.x, this.hero.y, { radius: 185, priority: true });
 
     for (const e of this.activeEnemies) {
       if (!e.active || e.isBoss) continue;
@@ -1980,6 +2021,8 @@ export class GameScene extends Phaser.Scene {
     this._emitSparks(t.x, t.y, 16, col, 180);
     const markKind = col === 0xa855f7 || col === 0x34d399 || col === 0xfbbf24 ? 'rune' : col === 0xfb923c ? 'scorch' : 'fissure';
     this._spawnGroundMark(markKind, t.x, t.y, Math.max(36, t.radius * 0.78), col);
+    const detFxId = (col === 0xa855f7 || col === 0x34d399) ? 'fx_shadow_vortex' : col === 0xfbbf24 ? 'fx_holy_burst' : 'fx_explosion_hd';
+    this.playFx(detFxId, t.x, t.y, { radius: Math.max(58, t.radius * 1.05), tint: col, priority: true });
 
     const ring = this.add
       .circle(t.x, t.y, t.radius, col, 0.48)
@@ -2290,6 +2333,200 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  _initFxPool() {
+    const firstKey = this.textures?.exists?.('fx_explosion_hd_f0') ? 'fx_explosion_hd_f0' : 'shadow_ellipse';
+    this.fxPool = Array.from({ length: 56 }, () => {
+      const sprite = this.add.image(0, 0, firstKey)
+        .setDepth(DEPTH_LAYERS.VFX + 6)
+        .setVisible(false);
+      return {
+        sprite,
+        inUse: false,
+        fxId: '',
+        frameIdx: 0,
+        totalFrames: 1,
+        fps: 20,
+        life: 0,
+        dur: 0.4,
+        alpha: 0.92,
+        followHero: false,
+        offX: 0,
+        offY: 0,
+        priority: false
+      };
+    });
+  }
+
+  playFx(fxId, x, y, opts = {}) {
+    if (!this.fxPool || this.fxPool.length === 0) return null;
+    if (this.settings?.vfxQuality === 'reduced' && opts.minor) return null;
+    const spec = FX_CATALOG[fxId];
+    if (!spec) return null;
+
+    let slot = null;
+    let oldest = null;
+    for (let i = 0; i < this.fxPool.length; i++) {
+      const item = this.fxPool[i];
+      if (!item.inUse) {
+        slot = item;
+        break;
+      }
+      if (!item.priority && (!oldest || item.life > oldest.life)) {
+        oldest = item;
+      }
+    }
+    if (!slot) {
+      if (!opts.priority || !oldest) return null;
+      slot = oldest;
+    }
+
+    const fps = opts.fps || spec.fps;
+    const dur = opts.dur || (spec.frames / fps);
+    const targetScale = opts.radius
+      ? Math.max(0.32, (opts.radius * 2.15) / spec.w)
+      : (opts.scale ?? 1.0);
+
+    slot.inUse = true;
+    slot.fxId = fxId;
+    slot.frameIdx = 0;
+    slot.totalFrames = spec.frames;
+    slot.fps = fps;
+    slot.life = 0;
+    slot.dur = dur;
+    slot.alpha = opts.alpha ?? 0.92;
+    slot.followHero = Boolean(opts.followHero);
+    slot.offX = opts.offX || 0;
+    slot.offY = opts.offY || 0;
+    slot.priority = Boolean(opts.priority);
+
+    const frame0Key = getFxFrameKey(fxId, 0);
+    if (this.textures?.exists?.(frame0Key) || !this.hdMode) {
+      slot.sprite.setTexture(frame0Key);
+    }
+    slot.sprite.setOrigin(0.5, spec.originY ?? 0.5);
+    slot.sprite.setPosition(x, y);
+    slot.sprite.setScale(targetScale);
+    slot.sprite.setRotation(opts.rotation || 0);
+    slot.sprite.setAlpha(slot.alpha);
+    slot.sprite.setDepth(opts.depth ?? (DEPTH_LAYERS.VFX + 6));
+    if (spec.additive && globalThis.Phaser?.BlendModes?.ADD !== undefined) {
+      slot.sprite.setBlendMode?.(Phaser.BlendModes.ADD);
+    } else if (globalThis.Phaser?.BlendModes?.NORMAL !== undefined) {
+      slot.sprite.setBlendMode?.(Phaser.BlendModes.NORMAL);
+    }
+    if (opts.tint) {
+      slot.sprite.setTint?.(opts.tint);
+    } else {
+      slot.sprite.clearTint?.();
+    }
+    slot.sprite.setVisible(true);
+    return slot;
+  }
+
+  _updateProceduralFx(dt) {
+    if (this.fxPool) {
+      for (let i = 0; i < this.fxPool.length; i++) {
+        const slot = this.fxPool[i];
+        if (!slot.inUse) continue;
+        slot.life += dt;
+        const progress = slot.life / slot.dur;
+        if (progress >= 1) {
+          slot.inUse = false;
+          slot.sprite.setVisible(false);
+          continue;
+        }
+        if (slot.followHero && this.hero) {
+          slot.sprite.setPosition(this.hero.x + slot.offX, this.hero.y + slot.offY);
+        }
+        const targetFrame = Math.min(slot.totalFrames - 1, Math.floor(progress * slot.totalFrames));
+        if (targetFrame !== slot.frameIdx) {
+          slot.frameIdx = targetFrame;
+          const fk = getFxFrameKey(slot.fxId, targetFrame);
+          if (this.textures?.exists?.(fk) || !this.hdMode) {
+            slot.sprite.setTexture(fk);
+          }
+        }
+        if (progress > 0.72) {
+          const fade = Math.max(0, 1 - (progress - 0.72) / 0.28);
+          slot.sprite.setAlpha(slot.alpha * fade);
+        }
+      }
+    }
+
+    // Fiamme loopate su bracieri e guglie dei 4 regni
+    if (this.propItems) {
+      for (let i = 0; i < this.propItems.length; i++) {
+        const prop = this.propItems[i];
+        const flame = prop.flameFx;
+        if (!flame || !flame.visible) continue;
+        prop.flamePhase = ((prop.flamePhase || 0) + dt * 12) % 8;
+        const fIdx = Math.floor(prop.flamePhase);
+        if (fIdx !== prop.flameFrameIdx) {
+          prop.flameFrameIdx = fIdx;
+          const fk = getFxFrameKey(prop.flameFxId || 'fx_flame_fire', fIdx);
+          if (this.textures?.exists?.(fk) || !this.hdMode) {
+            flame.setTexture(fk);
+          }
+        }
+        flame.setDepth(computeEntityDepth(prop.y) + 2);
+      }
+    }
+
+    // Fari dorati su Forzieri del Valhalla attivi
+    if (this.pickupItems) {
+      for (let i = 0; i < this.pickupItems.length; i++) {
+        const pk = this.pickupItems[i];
+        const beacon = pk.fxBeacon;
+        if (!beacon) continue;
+        if (!pk.active || pk.kind !== 'chest') {
+          if (beacon.visible) beacon.setVisible(false);
+          continue;
+        }
+        pk.beaconPhase = ((pk.beaconPhase || 0) + dt * 10) % 8;
+        const fIdx = Math.floor(pk.beaconPhase);
+        if (fIdx !== pk.beaconFrameIdx) {
+          pk.beaconFrameIdx = fIdx;
+          const fk = getFxFrameKey('fx_chest_beacon', fIdx);
+          if (this.textures?.exists?.(fk) || !this.hdMode) {
+            beacon.setTexture(fk);
+          }
+        }
+        beacon.setPosition(pk.x, pk.y + 4);
+        beacon.setDepth(computeEntityDepth(pk.y) - 11);
+      }
+    }
+
+    // Aura runica attorno all'eroe per Abilità/Altari attivi
+    if (this.heroAuraFx && this.hero) {
+      const hasAuraBuff = (this.ironSkinTimer || 0) > 0 || (this.activeSkillBuffTimer || 0) > 0 || Boolean(this.activeBuff);
+      if (hasAuraBuff) {
+        this._heroAuraPhase = ((this._heroAuraPhase || 0) + dt * 11) % 8;
+        const fIdx = Math.floor(this._heroAuraPhase);
+        if (fIdx !== this._heroAuraFrameIdx) {
+          this._heroAuraFrameIdx = fIdx;
+          const fk = getFxFrameKey('fx_rune_aura', fIdx);
+          if (this.textures?.exists?.(fk) || !this.hdMode) {
+            this.heroAuraFx.setTexture(fk);
+          }
+        }
+        const auraTint = (this.ironSkinTimer || 0) > 0
+          ? 0xfb923c
+          : this.activeBuff?.id === 'frost_shield'
+            ? 0x38bdf8
+            : this.activeBuff?.accent
+              ? (parseInt(this.activeBuff.accent.replace('#', ''), 16) || 0xf59e0b)
+              : 0xf59e0b;
+        const pulse = 0.72 + Math.sin(this.elapsedSec * 6) * 0.05;
+        this.heroAuraFx.setPosition(this.hero.x, this.hero.y + 10);
+        this.heroAuraFx.setScale(pulse);
+        this.heroAuraFx.setTint?.(auraTint);
+        this.heroAuraFx.setVisible(true);
+      } else if (this.heroAuraFx.visible) {
+        this.heroAuraFx.setVisible(false);
+      }
+    }
+  }
+
   _generateAtmosphereTextures() {
     if (!this.textures || typeof document === 'undefined') return;
     if (!this.textures.exists('glow_soft')) {
@@ -2519,6 +2756,11 @@ export class GameScene extends Phaser.Scene {
         this.gemComboTimer = 0.65;
         audio.playGem(this.gemCombo - 1);
         this._emitSparks(hx, hy - 6, 3, 0x38bdf8, 55);
+        if ((this.elapsedSec - (this._lastPickupSparkSec || -1)) >= 0.09) {
+          this._lastPickupSparkSec = this.elapsedSec;
+          const sparkCol = gained >= 15 ? 0xfbbf24 : gained >= 4 ? 0x34d399 : 0x38bdf8;
+          this.playFx('fx_pickup_spark', hx, hy - 8, { scale: 0.78, tint: sparkCol, minor: true });
+        }
         this._grantXp(gained);
         continue;
       }
@@ -2640,6 +2882,18 @@ export class GameScene extends Phaser.Scene {
       const pk = this.add.image(0, 0, 'chest_valhalla').setVisible(false).setDepth(DEPTH_LAYERS.GEMS + 5);
       pk.active = false;
       pk.kind = 'chest';
+      const beaconKey = this.textures?.exists?.('fx_chest_beacon_f0') ? 'fx_chest_beacon_f0' : 'glow_soft';
+      pk.fxBeacon = this.add.image(0, 0, beaconKey)
+        .setOrigin(0.5, 0.84)
+        .setDepth(DEPTH_LAYERS.GEMS + 4)
+        .setScale(0.75)
+        .setAlpha(0.85)
+        .setVisible(false);
+      if (globalThis.Phaser?.BlendModes?.ADD !== undefined) {
+        pk.fxBeacon.setBlendMode?.(Phaser.BlendModes.ADD);
+      }
+      pk.beaconPhase = (i * 1.1) % 8;
+      pk.beaconFrameIdx = -1;
       this.pickupItems.push(pk);
     }
   }
@@ -2765,6 +3019,7 @@ export class GameScene extends Phaser.Scene {
     this.shrinesActivated += 1;
     audio.playShrineActivate();
     this._emitSparks(shrine.x, shrine.y, 18, 0x38bdf8, 160);
+    this.playFx('fx_holy_burst', shrine.x, shrine.y - 4, { radius: 115, tint: 0x38bdf8, priority: true });
 
     const roll = Math.random();
     if (roll < 0.36) {
@@ -2792,6 +3047,11 @@ export class GameScene extends Phaser.Scene {
     slot.kind = kind;
     slot.active = true;
     slot.setVisible(true);
+    if (slot.fxBeacon) {
+      slot.fxBeacon.setPosition(x, y + 4);
+      slot.fxBeacon.setDepth(computeEntityDepth(y) - 11);
+      slot.fxBeacon.setVisible(kind === 'chest');
+    }
     return slot;
   }
 
@@ -2806,6 +3066,7 @@ export class GameScene extends Phaser.Scene {
         const kind = pk.kind;
         pk.active = false;
         pk.setVisible(false);
+        if (pk.fxBeacon) pk.fxBeacon.setVisible(false);
         if (kind === 'chest') {
           this._openChestReward();
           return;
@@ -2813,12 +3074,14 @@ export class GameScene extends Phaser.Scene {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 25);
           audio.playGem(6);
           this._emitSparks(hx, hy, 10, 0x34d399, 100);
+          this.playFx('fx_pickup_spark', hx, hy - 6, { scale: 1.2, tint: 0x34d399, priority: true });
         } else if (kind === 'magnet') {
           audio.playShrineActivate();
           for (const g of this.activeGems) {
             if (g.active) g.magnetized = true;
           }
           this._emitSparks(hx, hy, 12, 0x38bdf8, 120);
+          this.playFx('fx_holy_burst', hx, hy - 4, { radius: 95, tint: 0x38bdf8, priority: true });
         }
       }
     }
@@ -2829,6 +3092,7 @@ export class GameScene extends Phaser.Scene {
     this.physics.pause();
     this._resetJoystick();
     audio.playChestOpen();
+    this.playFx('fx_holy_burst', this.hero.x, this.hero.y, { radius: 145, priority: true });
 
     let reward = null;
     const evos = this._getAvailableEvolutions();
@@ -3034,6 +3298,22 @@ export class GameScene extends Phaser.Scene {
         else if (kind === 'prop_asgard_brazier') this._setPropGlowVisual(prop.glow, 0xfbbf24, 0.24);
         else this._setPropGlowVisual(prop.glow, 0xf97316, 0.22);
       }
+      if (prop.flameFx) {
+        const hasFlame = kind === 'prop_brazier' || kind === 'prop_soul_brazier' || kind === 'prop_magma_spire' || kind === 'prop_asgard_brazier';
+        const flameId = kind === 'prop_soul_brazier'
+          ? 'fx_flame_soul'
+          : kind === 'prop_asgard_brazier'
+            ? 'fx_flame_astral'
+            : 'fx_flame_fire';
+        prop.flameFxId = flameId;
+        prop.flameFrameIdx = -1;
+        prop.flameFx.setScale(kind === 'prop_magma_spire' ? 0.68 : 0.56);
+        const fk = getFxFrameKey(flameId, 0);
+        if (this.textures?.exists?.(fk) || !this.hdMode) {
+          prop.flameFx.setTexture(fk);
+        }
+        prop.flameFx.setVisible(hasFlame);
+      }
     }
   }
 
@@ -3059,7 +3339,22 @@ export class GameScene extends Phaser.Scene {
         } else {
           prop.glow = this.add.circle(0, 0, 34, 0xf97316, 0.15).setDepth(DEPTH_LAYERS.DECALS + 1);
         }
-        if (mod !== 0) prop.glow.setVisible(false);
+        const flameKey = this.textures?.exists?.('fx_flame_fire_f0') ? 'fx_flame_fire_f0' : 'glow_soft';
+        prop.flameFx = this.add.image(0, 0, flameKey)
+          .setOrigin(0.5, 0.8)
+          .setDepth(DEPTH_LAYERS.ENTITY_BASE + 2)
+          .setScale(0.56)
+          .setAlpha(0.92);
+        if (globalThis.Phaser?.BlendModes?.ADD !== undefined) {
+          prop.flameFx.setBlendMode?.(Phaser.BlendModes.ADD);
+        }
+        prop.flameFxId = 'fx_flame_fire';
+        prop.flamePhase = (i * 1.37) % 8;
+        prop.flameFrameIdx = -1;
+        if (mod !== 0) {
+          prop.glow.setVisible(false);
+          prop.flameFx.setVisible(false);
+        }
       }
       this.propItems.push(prop);
     }
@@ -3107,6 +3402,11 @@ export class GameScene extends Phaser.Scene {
     prop.trunkRadius = isWide ? 14 : 11;
     if (prop.glow) {
       prop.glow.setPosition(x, y + 6);
+    }
+    if (prop.flameFx) {
+      const offY = prop.kind === 'prop_magma_spire' ? -24 : -8;
+      prop.flameFx.setPosition(x, y + offY);
+      prop.flameFx.setDepth(computeEntityDepth(y) + 2);
     }
     this.propGrid?.insert(prop, prop.baseX, prop.baseY);
   }

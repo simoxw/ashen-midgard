@@ -11,7 +11,7 @@
  *   - Immagini/Media/Font: aggiornamento in background nella stessa CACHE_NAME versionata.
  */
 
-const CACHE_VERSION = 'v6-4';
+const CACHE_VERSION = 'v6-5';
 const CACHE_NAME = `ashen-midgard-${CACHE_VERSION}`;
 
 const IS_AISTUDIO_PREVIEW =
@@ -78,6 +78,7 @@ const PRECACHE_ASSETS = [
   './src/weapons.js',
   './src/altar.js',
   './src/proceduralTextures.js',
+  './src/proceduralVfx.js',
   './src/weaponSystem.js',
   './src/bossController.js',
   './src/realms.js',

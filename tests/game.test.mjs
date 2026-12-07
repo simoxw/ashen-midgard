@@ -897,6 +897,7 @@ test('Anti-Incastro Ostacoli, Zero-GC Pool & Prontezza GitHub Pages PWA', async 
     './src/spatialGrid.js',
     './src/weapons.js',
     './src/proceduralTextures.js',
+    './src/proceduralVfx.js',
     './src/weaponSystem.js',
     './src/bossController.js',
     './assets/story/asgard_intro.jpg',
@@ -1905,6 +1906,90 @@ test('Altare delle Rune (Braci, Acquisto, Respec, Rinascita), Tabella Sinergie &
   scene._updateHeroMovement(0.016);
   assert.equal(scene.hero.flipX, false, 'Skadi illustrata (guarda a destra) andando a destra deve avere flipX = false');
   scene.wasd.right.isDown = false;
+
+  // 7. Procedural HD VFX (dual-buffer frames, pool O(1), reduced quality gating, bracieri & faro forzieri)
+  const fxReg = new Map();
+  const vfxNoop = () => {};
+  const vfxMockGrad = { addColorStop: vfxNoop };
+  const vfxMockCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillRect: vfxNoop,
+    beginPath: vfxNoop,
+    closePath: vfxNoop,
+    moveTo: vfxNoop,
+    lineTo: vfxNoop,
+    quadraticCurveTo: vfxNoop,
+    bezierCurveTo: vfxNoop,
+    arc: vfxNoop,
+    ellipse: vfxNoop,
+    fill: vfxNoop,
+    stroke: vfxNoop,
+    save: vfxNoop,
+    restore: vfxNoop,
+    translate: vfxNoop,
+    rotate: vfxNoop,
+    createLinearGradient: () => vfxMockGrad,
+    createRadialGradient: () => vfxMockGrad
+  };
+  globalThis.document = {
+    getElementById: () => null,
+    createElement: () => ({ width: 0, height: 0, getContext: () => vfxMockCtx })
+  };
+  const { generateProceduralVfxTextures, FX_CATALOG, getFxFrameKey } = await import('../src/proceduralVfx.js');
+  const vfxCount = generateProceduralVfxTextures({
+    exists: (k) => fxReg.has(k),
+    addCanvas: (k, canvas) => fxReg.set(k, { width: canvas.width, height: canvas.height })
+  });
+  const expectedTotalFxFrames = Object.values(FX_CATALOG).reduce((sum, s) => sum + s.frames, 0);
+  assert.equal(vfxCount, expectedTotalFxFrames, 'Tutte le frame VFX HD procedurali devono essere generate');
+  assert.equal(fxReg.has(getFxFrameKey('fx_frost_nova', 9)), true);
+  assert.equal(fxReg.has(getFxFrameKey('fx_flame_soul', 7)), true);
+  assert.equal(fxReg.has(getFxFrameKey('fx_chest_beacon', 7)), true);
+
+  // Pool FX: riproduzione, avanzamento frame e auto-riciclo + filtro vfxQuality = reduced
+  await scene.startNewRun({ heroId: 'mage', startingWeaponId: 'orb', realmId: 'helheim' });
+  scene.applySettings({ vfxQuality: 'reduced' });
+  const skippedMinor = scene.playFx('fx_pickup_spark', 0, 0, { minor: true });
+  assert.equal(skippedMinor, null, 'Con Qualità VFX Ridotta gli effetti minori devono essere saltati');
+
+  // Abilità E di Freya deve comunque attivare fx_frost_nova (priority: true)
+  scene.activeSkillCooldown = 0;
+  assert.equal(scene.triggerActiveSkill(), true);
+  const novaSlot = scene.fxPool.find((f) => f.inUse && f.fxId === 'fx_frost_nova');
+  assert.ok(novaSlot, 'skill_rune_rupture deve attivare fx_frost_nova nel pool FX');
+  scene._updateProceduralFx(0.2);
+  assert.ok(novaSlot.frameIdx >= 1, 'L aggiornamento FX deve avanzare i frame animati');
+  scene._updateProceduralFx(0.5);
+  assert.equal(novaSlot.inUse, false, 'Al termine della durata lo slot FX deve tornare libero nel pool');
+
+  // Fiamma braciere per regno (Helheim -> fx_flame_soul, Asgard -> fx_flame_astral)
+  const flameProp = scene.propItems.find((p) => p.flameFx);
+  assert.ok(flameProp);
+  const soulProp = scene.propItems.find((p) => p.kind === 'prop_soul_brazier');
+  if (soulProp?.flameFx) {
+    assert.equal(soulProp.flameFxId, 'fx_flame_soul');
+    assert.equal(soulProp.flameFx.visible, true);
+  }
+  await scene.startNewRun({ heroId: 'warrior', startingWeaponId: 'axe', realmId: 'asgard' });
+  const astralProp = scene.propItems.find((p) => p.kind === 'prop_asgard_brazier');
+  if (astralProp?.flameFx) {
+    assert.equal(astralProp.flameFxId, 'fx_flame_astral');
+    assert.equal(astralProp.flameFx.visible, true);
+  }
+
+  // Faro verticale su Forziere del Valhalla: visibile allo spawn e spento su raccolta
+  const chestSlot = scene._spawnPickup(50, 60, 'chest');
+  assert.ok(chestSlot?.fxBeacon);
+  assert.equal(chestSlot.fxBeacon.visible, true);
+  scene.hero.setPosition(50, 60);
+  scene._updatePickups(0.016);
+  assert.equal(chestSlot.fxBeacon.visible, false);
 
   globalThis.document = prevDoc;
 });

@@ -56,6 +56,12 @@ export class BossController {
       const accentCol = boss.phase === 3 ? 0xf87171 : (s.activeRealm?.boss?.telegraphColor || 0xfbbf24);
       s._emitSparks(boss.x, boss.y, 20, accentCol, 190);
       s.activeExplosions.push({ x: boss.x, y: boss.y, maxR: 110, life: 0, dur: 0.34, color: accentCol });
+      const phaseFx = boss.attackProfile === 'shadow'
+        ? 'fx_shadow_vortex'
+        : boss.attackProfile === 'frost'
+          ? 'fx_frost_nova'
+          : 'fx_explosion_hd';
+      s.playFx?.(phaseFx, boss.x, boss.y, { radius: 125, tint: accentCol, priority: true });
       if (targetPhase === 2) s._emitDialogue('boss_phase2');
       else if (targetPhase === 3) s._emitDialogue('boss_phase3');
     }
@@ -89,6 +95,7 @@ export class BossController {
     s._emitSparks(boss.x, boss.y, 28, 0xfbbf24, 220);
     s.activeExplosions.push({ x: boss.x, y: boss.y, maxR: 155, life: 0, dur: 0.45, color: 0xfbbf24 });
     s.activeAuraPulses.push({ x: boss.x, y: boss.y, maxR: 205, life: 0, dur: 0.52, color: 0xfde047 });
+    s.playFx?.('fx_holy_burst', boss.x, boss.y, { radius: 175, tint: 0xfbbf24, priority: true });
     s._spawnGroundMark?.('rune', boss.x, boss.y + 18, 72, 0xfbbf24);
     if (s.bossGlow) s.bossGlow.setTint?.(0xfbbf24);
     if (s.settings?.screenShake !== false) {

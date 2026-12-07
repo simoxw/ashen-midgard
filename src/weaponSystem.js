@@ -482,7 +482,10 @@ export class WeaponSystem {
       const rSq = r * r;
       const ringCol = evo ? 0xfbbf24 : 0xfb923c;
       s.activeExplosions.push({ x: hx, y: hy, maxR: r, life: -w * 0.08, dur: 0.32, color: ringCol });
-      if (w === 0) s._spawnGroundMark?.('fissure', hx, hy, Math.min(75, baseRadius * 0.65), ringCol);
+      if (w === 0) {
+        s._spawnGroundMark?.('fissure', hx, hy, Math.min(75, baseRadius * 0.65), ringCol);
+        s.playFx?.('fx_explosion_hd', hx, hy, { radius: baseRadius, tint: ringCol, priority: true });
+      }
       s._emitSparks(hx, hy, 8, ringCol, 150);
 
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
@@ -676,6 +679,7 @@ export class WeaponSystem {
       s.activeExplosions.push({ x: tx, y: ty, maxR: radius, life: 0, dur: 0.34, color: col });
       s._spawnGroundMark?.('rune', tx, ty, radius * 0.72, col);
       s._emitSparks(tx, ty, 12, 0xbae6fd, 155);
+      s.playFx?.('fx_lightning_burst', tx, ty + 8, { scale: Math.max(0.75, radius / 60), tint: col, minor: k > 0 });
 
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
         const e = s.activeEnemies[i];
@@ -805,6 +809,7 @@ export class WeaponSystem {
       s.activeLightnings.push({ x: tx, y: ty, radius: aoeRadius, points, life: 0, dur: 0.26 });
       s._spawnGroundMark?.('rune', tx, ty, aoeRadius * 0.65, 0x38bdf8);
       s._emitSparks(tx, ty, 10, 0x7dd3fc, 150);
+      s.playFx?.('fx_lightning_burst', tx, ty + 8, { scale: Math.max(0.8, aoeRadius / 56), tint: evo ? 0xfbbf24 : 0x38bdf8, minor: k > 1 });
 
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
         const e = s.activeEnemies[i];
@@ -847,6 +852,7 @@ export class WeaponSystem {
       s.activeExplosions.push({ x: ex, y: ey, maxR: r, life: 0, dur: 0.28, color: 0x38bdf8 });
       s._spawnGroundMark?.('scorch', ex, ey, r * 0.72, 0x38bdf8);
       s._emitSparks(ex, ey, 12, 0x7dd3fc, 145);
+      s.playFx?.('fx_explosion_hd', ex, ey, { radius: r, tint: proj.evolved ? 0xbae6fd : 0x38bdf8, priority: proj.evolved });
       audio.playLightning();
 
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
@@ -940,6 +946,7 @@ export class WeaponSystem {
       s.activeAuraPulses.push({ x: hx, y: hy, maxR: r * 1.15, life: 0, dur: 0.42, color: 0xfef08a });
       s._spawnGroundMark?.('fissure', hx, hy + 12, 68, 0xfbbf24);
       s._emitSparks(hx, hy, 18, 0xfbbf24, 190);
+      s.playFx?.('fx_holy_burst', hx, hy, { radius: r, tint: 0xfbbf24, priority: true });
       this._shake(150, 0.006);
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
         const e = s.activeEnemies[i];
@@ -961,10 +968,12 @@ export class WeaponSystem {
         : (s.hero.flipX ? Math.PI : 0);
       const stepDist = 105;
       s._emitSparks(hx, hy, 12, 0xe879f9, 130);
+      s.playFx?.('fx_shadow_vortex', hx, hy, { scale: 0.85, tint: 0xe879f9, priority: true });
       s.hero.setPosition(hx + Math.cos(dashAng) * stepDist, hy + Math.sin(dashAng) * stepDist);
       s._resolvePropCollisions();
       s.activeAuraPulses.push({ x: s.hero.x, y: s.hero.y, maxR: 72, life: 0, dur: 0.32, color: 0xf0abfc });
       s._emitSparks(s.hero.x, s.hero.y, 16, 0xf0abfc, 160);
+      s.playFx?.('fx_shadow_vortex', s.hero.x, s.hero.y, { scale: 1.05, tint: 0xf0abfc, priority: true });
 
       const fanCount = 10;
       const dmg = Math.round(28 * mightM);
@@ -1002,6 +1011,7 @@ export class WeaponSystem {
       s.activeAuraPulses.push({ x: hx, y: hy, maxR: r * 1.12, life: 0, dur: 0.46, color: 0x7dd3fc });
       s._spawnGroundMark?.('rune', hx, hy + 10, 76, 0x38bdf8);
       s._emitSparks(hx, hy, 22, 0x7dd3fc, 200);
+      s.playFx?.('fx_frost_nova', hx, hy, { radius: r, priority: true });
       this._shake(130, 0.005);
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
         const e = s.activeEnemies[i];
@@ -1027,6 +1037,7 @@ export class WeaponSystem {
       s.activeAuraPulses.push({ x: hx, y: hy, maxR: r * 1.1, life: 0, dur: 0.42, color: 0xfdba74 });
       s._spawnGroundMark?.('fissure', hx, hy + 12, 72, 0xfb923c);
       s._emitSparks(hx, hy, 20, 0xfb923c, 190);
+      s.playFx?.('fx_explosion_hd', hx, hy, { radius: r, tint: 0xfb923c, priority: true });
       this._shake(180, 0.0075);
       for (let i = s.activeEnemies.length - 1; i >= 0; i--) {
         const e = s.activeEnemies[i];
